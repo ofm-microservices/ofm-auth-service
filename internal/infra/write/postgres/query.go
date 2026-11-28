@@ -89,6 +89,7 @@ const (
 			SELECT 1
 			FROM auth_credentials
 			WHERE email = $1
+			  AND status <> 'registration_failed'
 		)
 	`
 
