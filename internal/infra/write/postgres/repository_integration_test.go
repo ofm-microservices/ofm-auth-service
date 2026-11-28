@@ -139,6 +139,28 @@ var _ = Describe("repository integration", func() {
 		Expect(exists).To(BeFalse())
 	})
 
+	It("ignores failed registrations for email availability and permits reuse", func() {
+		failedUserID := "22222222-2222-2222-2222-222222222223"
+		_, err := repoSuiteDB.Exec(`INSERT INTO auth_credentials (user_id, email, username, password_hash, email_verified, status) VALUES ($1, $2, $3, $4, FALSE, 'registration_failed')`, failedUserID, "retry@example.com", "failed-user", "hash")
+		Expect(err).NotTo(HaveOccurred())
+
+		exists, err := repoAny.ExistsByEmail(context.Background(), "retry@example.com")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(exists).To(BeFalse())
+
+		credential, err := repoAny.Create(context.Background(), auth.CreateCredentialParams{
+			UserID:       "22222222-2222-2222-2222-222222222224",
+			Email:        "retry@example.com",
+			PasswordHash: "hash",
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(credential.Email).To(Equal("retry@example.com"))
+
+		exists, err = repoAny.ExistsByEmail(context.Background(), "retry@example.com")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(exists).To(BeTrue())
+	})
+
 	It("wraps lookup and delete execution failures", func() {
 		canceledCtx, cancel := context.WithCancel(context.Background())
 		cancel()
