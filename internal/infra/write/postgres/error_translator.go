@@ -34,6 +34,8 @@ func (t *PgErrorTranslator) TranslateCreateCredentialError(err error) error {
 				return auth.ErrAuthCredentialsAlreadyExist
 			case authCredentialsEmailConstraint:
 				return auth.ErrEmailAlreadyTaken
+			case "auth_credentials_email_active_uq":
+				return auth.ErrEmailAlreadyTaken
 			default:
 				switch {
 				case strings.Contains(err.Error(), authCredentialsPrimaryKeyConstraint):

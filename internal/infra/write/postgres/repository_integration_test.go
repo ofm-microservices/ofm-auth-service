@@ -139,6 +139,28 @@ var _ = Describe("repository integration", func() {
 		Expect(exists).To(BeFalse())
 	})
 
+	It("ignores failed registrations for email availability and permits reuse", func() {
+		failedUserID := "22222222-2222-2222-2222-222222222223"
+		_, err := repoSuiteDB.Exec(`INSERT INTO auth_credentials (user_id, email, username, password_hash, email_verified, status) VALUES ($1, $2, $3, $4, FALSE, 'registration_failed')`, failedUserID, "retry@example.com", "failed-user", "hash")
+		Expect(err).NotTo(HaveOccurred())
+
+		exists, err := repoAny.ExistsByEmail(context.Background(), "retry@example.com")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(exists).To(BeFalse())
+
+		credential, err := repoAny.Create(context.Background(), auth.CreateCredentialParams{
+			UserID:       "22222222-2222-2222-2222-222222222224",
+			Email:        "retry@example.com",
+			PasswordHash: "hash",
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(credential.Email).To(Equal("retry@example.com"))
+
+		exists, err = repoAny.ExistsByEmail(context.Background(), "retry@example.com")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(exists).To(BeTrue())
+	})
+
 	It("wraps lookup and delete execution failures", func() {
 		canceledCtx, cancel := context.WithCancel(context.Background())
 		cancel()
@@ -204,6 +226,28 @@ var _ = Describe("repository integration", func() {
 		Expect(count).To(Equal(0))
 	})
 
+	It("replaces an unused verification code when a registration command is retried", func() {
+		userID := "56565656-5656-5656-5656-565656565656"
+		_, err := repoAny.Create(context.Background(), auth.CreateCredentialParams{
+			UserID: userID, Email: "retry@example.com", Username: "retry-user", PasswordHash: "hash",
+		})
+		Expect(err).NotTo(HaveOccurred())
+
+		for i, tokenHash := range []string{"first-hash", "retry-hash"} {
+			err = repoAny.CreateVerificationCode(context.Background(), auth.CreateVerificationCodeParams{
+				ID:        fmt.Sprintf("%08d-aaaa-aaaa-aaaa-aaaaaaaaaaaa", i+1),
+				UserID:    userID,
+				TokenHash: tokenHash,
+				ExpiresAt: time.Now().UTC().Add(time.Hour),
+			})
+			Expect(err).NotTo(HaveOccurred())
+		}
+
+		var hashes []string
+		Expect(repoSuiteDB.Select(&hashes, `SELECT token_hash FROM email_verification_codes WHERE user_id = $1 AND used_at IS NULL`, userID)).To(Succeed())
+		Expect(hashes).To(Equal([]string{"retry-hash"}))
+	})
+
 	It("maps lookup and delete misses to auth not found", func() {
 		credential, err := repoAny.GetByUserID(context.Background(), "66666666-6666-6666-6666-666666666666")
 		Expect(credential).To(BeNil())
@@ -236,9 +280,9 @@ func startPostgreSQLContainer(ctx context.Context) (testcontainers.Container, co
 	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
 			Image:        "postgres:16",
-			ExposedPorts: []string{"5433/tcp"},
-			Cmd:          []string{"bin/postgresd", "start", "--daemon=false"},
-			WaitingFor:   wait.ForListeningPort("5433/tcp").WithStartupTimeout(3 * time.Minute),
+			ExposedPorts: []string{"5432/tcp"},
+			Env:          map[string]string{"POSTGRES_HOST_AUTH_METHOD": "trust"},
+			WaitingFor:   wait.ForListeningPort("5432/tcp").WithStartupTimeout(3 * time.Minute),
 		},
 		Started: true,
 	})
@@ -246,7 +290,7 @@ func startPostgreSQLContainer(ctx context.Context) (testcontainers.Container, co
 
 	host, err := container.Host(ctx)
 	Expect(err).NotTo(HaveOccurred())
-	port, err := container.MappedPort(ctx, "5433/tcp")
+	port, err := container.MappedPort(ctx, "5432/tcp")
 	Expect(err).NotTo(HaveOccurred())
 
 	adminDSN := fmt.Sprintf("postgres://postgres@%s:%s/postgres?sslmode=disable", host, port.Port())
