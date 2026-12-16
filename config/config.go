@@ -11,6 +11,8 @@ type Config struct {
 	NATS    NATSConfig
 	Kafka   KafkaConfig
 	JWT     JWTConfig
+	// Tracing controls OTLP trace export and sampling for auth-service.
+	Tracing TracingConfig
 }
 
 // Load reads environment variables into Config and applies defaults.

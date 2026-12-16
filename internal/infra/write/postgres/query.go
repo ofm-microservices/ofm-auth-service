@@ -8,6 +8,11 @@ const (
 	`
 
 	createVerificationCodeQuery = `
+		WITH invalidated_codes AS (
+			DELETE FROM email_verification_codes
+			WHERE user_id = $2 AND used_at IS NULL
+			RETURNING email_verification_code_id
+		)
 		INSERT INTO email_verification_codes (email_verification_code_id, user_id, token_hash, expires_at)
 		VALUES ($1, $2, $3, $4)
 	`

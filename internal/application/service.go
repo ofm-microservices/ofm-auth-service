@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -137,7 +138,18 @@ func (s *authService) GetEmailByUserID(ctx context.Context, userID string) (stri
 func (s *authService) CreatePendingRegistration(ctx context.Context, userID, email, username, passwordHash string) (*auth.PendingRegistrationResult, error) {
 	credential, err := s.CreateCredential(ctx, userID, email, username, passwordHash)
 	if err != nil {
-		return nil, err
+		if !errors.Is(err, auth.ErrAuthCredentialsAlreadyExist) {
+			return nil, err
+		}
+
+		// Kafka can redeliver the command when credential persistence succeeds
+		// but publishing its result times out. Only resume the exact same pending
+		// registration; a different or already-advanced credential remains a
+		// conflict.
+		credential, err = s.repo.GetByUserID(ctx, strings.TrimSpace(userID))
+		if err != nil || credential == nil || credential.Email != email || credential.Username != username || credential.PasswordHash != passwordHash || credential.Status != auth.CredentialStatusPendingRegistration || credential.EmailVerified {
+			return nil, auth.ErrAuthCredentialsAlreadyExist
+		}
 	}
 
 	code, err := generateVerificationCode()
