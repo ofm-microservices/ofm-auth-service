@@ -230,6 +230,36 @@ var _ = Describe("AuthService", func() {
 			Expect(result.ExpiresIn).To(Equal("10 minutes"))
 		})
 
+		It("reissues a verification result when Kafka redelivers after credential creation", func() {
+			svc, err := New(repo, testJWTConfig(), logger)
+			Expect(err).NotTo(HaveOccurred())
+
+			credential := &auth.Credential{
+				UserID:       "user-1",
+				Email:        "user@example.com",
+				Username:     "alex",
+				PasswordHash: "hash",
+				Status:       auth.CredentialStatusPendingRegistration,
+			}
+			repo.EXPECT().Create(gomock.Any(), auth.CreateCredentialParams{
+				UserID: "user-1", Email: "user@example.com", Username: "alex", PasswordHash: "hash",
+			}).Return(nil, auth.ErrAuthCredentialsAlreadyExist)
+			repo.EXPECT().GetByUserID(gomock.Any(), "user-1").Return(credential, nil)
+			repo.EXPECT().CreateVerificationCode(gomock.Any(), gomock.AssignableToTypeOf(auth.CreateVerificationCodeParams{})).
+				DoAndReturn(func(_ context.Context, params auth.CreateVerificationCodeParams) error {
+					Expect(params.UserID).To(Equal("user-1"))
+					Expect(params.TokenHash).To(HaveLen(64))
+					return nil
+				})
+
+			result, err := svc.CreatePendingRegistration(context.Background(), "user-1", "user@example.com", "alex", "hash")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result).NotTo(BeNil())
+			Expect(result.UserID).To(Equal("user-1"))
+			Expect(result.Email).To(Equal("user@example.com"))
+			Expect(result.VerificationCode).To(MatchRegexp(`^\d{6}$`))
+		})
+
 		It("returns verification code persistence failures", func() {
 			svc, err := New(repo, testJWTConfig(), logger)
 			Expect(err).NotTo(HaveOccurred())
